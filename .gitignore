@@ -1,0 +1,19 @@
+# Local orchestration checkpoint (do not commit evidence/secrets)
+.ai/
+# App build outputs
+backend/target/
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+**/__pycache__/
+*.pyc
+# IDE and configuration
+.idea/
+.vscode/
+.env
+.env.*
+!.env.example
+*.log
+*.pem
+*.key
+.DS_Store
