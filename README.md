@@ -8,6 +8,8 @@ The product's actual source code is deliberately absent.
 ## What this implements
 
 - Master Agent and seven reusable specialists; native Copilot task delegation.
+- Two execution modes: MANUAL (one task at a time) and AUTO (continuous
+  orchestration of the complete approved plan).
 - Requirements/design approval before application code.
 - A local dependency plan, SHA-256 approval of plan and design documents,
   persistent task checkpoints, real command exit-code checks, and three
@@ -23,6 +25,29 @@ The product's actual source code is deliberately absent.
   older Local harness supports .prompt.md slash commands and is deprecated.
   The current Copilot harness uses native delegation (task); no Local-only
   agents allowlist or runSubagent identifier is required.
+
+## Execution modes
+
+Both modes share the same Master Agent, seven specialized agents, instructions,
+prompts, skills, approved plan (docs/plan.json), and checkpoint (.ai/state.json).
+There is no second repository or separate orchestration script.
+
+| Capability                     | MANUAL                            | AUTO                              |
+| ------------------------------ | --------------------------------- | --------------------------------- |
+| Task selection                 | Requested task or next ready task | Next ready task automatically     |
+| Delegation                     | Master invokes the assigned agent | Master invokes the assigned agent |
+| Verification and quality gates | Required                          | Required                          |
+| State management and retries   | Same workflow.py                  | Same workflow.py                  |
+| After completing a task        | Stop and wait                     | Continue to next ready task       |
+| Human approval checkpoints     | Required                          | Required                          |
+
+Master retains the selected mode in the current conversation. Default to MANUAL
+if no mode has been selected. In a new chat, explicitly specify the mode because
+the checkpoint stores task progress, not execution mode.
+
+AUTO is agent-driven continuous orchestration, not an independent background
+scheduler. Copilot session limits, usage allowances, tool approvals and blockers
+can interrupt it. Resume from the existing checkpoint instead of starting over.
 
 ## Prerequisites (Windows or Unix)
 
@@ -143,85 +168,186 @@ to resolve them before approval. Run the commands yourself:
     python scripts/workflow.py approve
     python scripts/workflow.py status
 
-The approve command creates .ai/state.json and records the bytes of the
+The approve command creates .ai/state.json and records SHA-256 hashes of the
 approved plan, requirements, and architecture. It is intended to be called
 by the human, not by the agent. After approval do not edit these documents
 without a new review and approval. This is a workflow convention, not a
 permission boundary.
 
-### 5. Scaffold the application
+### 5. Choose an execution mode
+
+After the requirements and architecture are approved and the human has run
+workflow.py approve, choose either MANUAL (5A) or AUTO (5B). Both modes work on
+the same approved plan and checkpoint. Do not execute both paths independently
+for the same completed tasks.
+
+#### 5A. MANUAL mode — Step-by-step development
+
+Select Master Agent and paste:
 
 ```text
-I have approved the architecture and run the workflow approve command myself. Use .github/skills/orchestrate-development/SKILL.md. Read the current checkpoint and select the first ready scaffolding task. Delegate to its named owner, implement only that task, inspect the changes, and run its approved checks through workflow.py complete. Stop after one task. Report the actual worker, files, commands, results and next ready task.
+Execution Mode: MANUAL
+
+I have approved the architecture and run the workflow approve command myself.
+Use .github/skills/orchestrate-development/SKILL.md. Read the current checkpoint
+and execute the next ready task from the approved plan. Invoke the named owner,
+inspect changes, perform independent review when required, run the approved
+checks, and update the checkpoint. Stop after this task is completed or blocked.
+Report the actual worker, files, commands, results and next ready task.
 ```
 
-Depending on the plan, Spring Boot and React skeletons may be separate tasks.
-Continue with the next-task prompt below until both are ready. Prefer not to
-generate an entire application as a single unreviewable change.
+Repeat this prompt for project initialization, database development, backend
+and frontend vertical slices, integration, testing, delivery preparation, and
+final verification, in the dependency order defined by the plan. A development
+stage may consist of multiple tasks.
 
-### 6. Implement backend/database and frontend vertical slices
-
-For every ready planned task, paste:
+To target a particular ready task:
 
 ```text
-Use .github/skills/orchestrate-development/SKILL.md. Execute exactly ONE ready task from the approved plan. Follow its dependencies, invoke the named specialized agent, inspect actual changes and test results, involve Reviewer Agent for code, and complete it only using the approved checks. On failure diagnose and retry within the three-attempt limit. Stop after completing or blocking this task and show the next ready task.
+Execution Mode: MANUAL
+
+Use .github/skills/implement-feature/SKILL.md. Implement only task [TASK-ID] from
+docs/plan.json. Verify its dependencies first. Delegate to the task owner,
+respect the approved scope and acceptance criteria, run checks and independent
+review, and record the real outcome. Do not start another task.
 ```
 
-Or target a specific ready task:
+Optional independent review between tasks:
 
 ```text
-Use .github/skills/implement-feature/SKILL.md. Implement only task [TASK-ID] from docs/plan.json. Check that its dependencies are complete first. Delegate to the task owner, enforce its approved scope and acceptance criteria, run checks and independent review, and record the real outcome. Do not start another task.
+Delegate to Reviewer Agent to perform a read-only review of the latest feature
+changes against the approved requirements and architecture. Check correctness,
+authentication/authorization, validation, data integrity, error handling and test
+coverage. Report blocking findings with file locations. Do not modify code or
+claim tests were run. Route confirmed defects to the owning agent within approved
+scope. If a completed task requires correction, request a reviewed amendment
+rather than silently changing its checkpoint.
 ```
 
-Repeat until the backend and frontend business features are implemented.
-Review diffs and commit verified changes yourself when appropriate. Do not
-change scope just because a generated UI suggests an additional feature.
-
-### 7. Test and review each slice
-
-The orchestration skill already asks for checks and independent review.
-If you need an extra read-only review between tasks, paste:
+When the approved DevOps task is ready:
 
 ```text
-Delegate to Reviewer Agent to perform a read-only review of the latest feature changes against the approved requirements and architecture. Check correctness, authentication/authorization, validation, data integrity, error handling and test coverage. Report blocking findings with file locations. Do not modify code or claim tests were run. Route confirmed defects back to the owning agent within the approved task scope.
+Execution Mode: MANUAL
+
+Use .github/skills/prepare-delivery/SKILL.md. Execute the approved DevOps task
+through the Master workflow. Prepare backend and frontend Dockerfiles, local
+Compose with MySQL, Kubernetes manifests for local testing, GitHub Actions
+application build/test checks, .env.example without secrets, and docs/runbook.md
+with exact startup, shutdown, validation, rollback and cleanup commands, as
+required by the approved plan. Run the approved checks. Do not push images,
+provision AWS, use a remote cluster or spend money. Stop after this task.
 ```
 
-If a task fails, the script records it and prevents dependents from starting.
-If a completed task is later found defective, do not silently mark it ready:
-stop to review an amended plan (see recovery section).
-
-### 8. Prepare Docker, Kubernetes and CI
-
-When the DevOps task is ready:
+When the final verification task is ready:
 
 ```text
-Use .github/skills/prepare-delivery/SKILL.md. Execute the approved DevOps task through the Master workflow. Create backend and frontend Dockerfiles, a local Compose environment including MySQL, Kubernetes manifests for local testing, and GitHub Actions application build/test checks. Include .env.example without secrets and docs/runbook.md with exact local start/stop, validation, rollback and cleanup commands. Validate the files using the approved commands. Do not push images, provision AWS, use a remote Kubernetes cluster, or spend money.
+Execution Mode: MANUAL
+
+Use .github/skills/verify-application/SKILL.md. Execute the approved final
+verification task with Testing Agent. Map every requirement to tests or manual
+checks. Run approved backend, frontend and integration/build checks, inspect
+security review, and update docs/verification.md with exact commands, exit codes,
+manual verification and limitations. Complete only when all acceptance criteria
+are satisfied. Stop and report the outcome.
 ```
 
-Follow the resulting runbook. For local Kubernetes, use a named local
-KIND cluster and verify the current context; don't accidentally apply to
-a remote cluster. If cloud is not needed, stop at local application.
-Remember CI credentials, registry permissions, deployment workflows and
-AWS resources are project-specific and must be reviewed.
+Review diffs and actual results after each task. Commit verified changes yourself
+when appropriate. Do not expand the scope because a generated UI suggests a
+new feature.
 
-### 9. Final testing and application verification
+#### 5B. AUTO mode — Complete application development
 
-After other tasks are complete:
+Select the same Master Agent and paste one prompt:
 
 ```text
-Use .github/skills/verify-application/SKILL.md. Execute the approved final verification task with Testing Agent. Map every functional and non-functional requirement to automated tests or documented manual checks. Run the approved backend, frontend and integration/build checks, inspect security review, and update docs/verification.md with exact commands/exit codes plus manual checks and actual limitations. Finish only when all acceptance criteria are satisfied; report any blockers instead of marking them complete.
+Execution Mode: AUTO
+
+I have approved the architecture and run the workflow approve command myself.
+
+Use .github/skills/orchestrate-development/SKILL.md. Execute the complete
+approved development plan autonomously.
+
+Read the approved requirements, architecture, task plan and current checkpoint.
+Select each ready task in dependency order and invoke the assigned specialized
+agent. Coordinate project initialization, database development, backend and
+frontend development, API integration, automated testing, code review, defect
+resolution, Docker, Kubernetes, GitHub Actions CI/CD preparation, final
+verification and documentation, as included in the approved plan.
+
+Inspect changed files, resolve blocking review findings, run the approved
+quality checks and record actual evidence. Retry diagnosed failures within the
+three-attempt limit. Update the workflow checkpoint after every task.
+
+Continue automatically to the next ready task. Do not wait for separate prompts
+after normal task completion. Stop only on completion, human approval
+requirements, blockers, exhausted retries, an explicit user limit or pause, or
+session/tool limits.
+
+Do not change approved scope, push images, provision cloud resources, spend
+money, or deploy externally without explicit human approval. Report actual
+progress, verification results, blockers and remaining tasks.
 ```
 
-Check the terminal:
+The Master handles the stages described in MANUAL mode automatically. You do not
+need to invoke the Backend Agent, Frontend Agent, Testing Agent, Reviewer Agent,
+or DevOps Agent individually. Monitor the actual subagent invocations, diffs,
+and quality checks. Tool approvals may still require you to act.
+
+Optional bounded AUTO execution:
+
+```text
+Execution Mode: AUTO
+
+Use .github/skills/orchestrate-development/SKILL.md. Execute at most 5 ready
+tasks from the approved plan. Follow dependencies, review, quality gates and
+retry limits. Stop after 5 tasks have completed or earlier if blocked, approval
+is required or the plan is complete. Report the checkpoint status.
+```
+
+### 6. Switch modes whenever needed
+
+You can switch at a task boundary without creating another repository or plan.
+
+Continue in AUTO after using MANUAL:
+
+```text
+Switch Execution Mode to AUTO. Use .github/skills/orchestrate-development/SKILL.md.
+Read the approved plan and existing checkpoint. Continue through all remaining
+ready tasks automatically. Preserve previous task results and retry counts.
+Resolve any running task safely before switching.
+```
+
+Return to MANUAL:
+
+```text
+Switch Execution Mode to MANUAL at the next safe task boundary. Report the
+current status and next ready task. Do not start another task until I instruct
+you.
+```
+
+Mode switching never resets task completion, approvals, history or retry counts.
+If an interrupted task remains running, follow the recovery procedure below.
+
+### 7. Verify completion
+
+From the project root:
 
     python scripts/workflow.py status
     git status
 
-All tasks must be complete, with evidence. Review docs/verification.md and
-actually perform the documented local smoke tests. A completed checkpoint
-does not prove that a production deployment has occurred.
+Check that all approved tasks are complete, with actual evidence. Read
+docs/verification.md and docs/runbook.md. Review the security findings and
+perform the documented local smoke tests. If the plan is blocked or mandatory
+acceptance criteria are unmet, the application is not complete.
 
-### 10. Start the complete application locally
+For local Kubernetes, use a named KIND cluster and verify the current context
+before applying manifests. Never accidentally apply to a remote cluster.
+Application CI credentials, registry permissions and AWS resources are
+project-specific and require review.
+
+A completed checkpoint does not prove that a production deployment has occurred.
+
+### 8. Start the complete application locally
 
 ```text
 Read docs/runbook.md. Explain and show the exact commands to start the completed application locally (database, Spring Boot, React), the URLs to open, how to initialize test/admin data safely, how to verify the four or other required pages, and how to stop it. Do not run privileged or remote commands. Highlight any prerequisites or tests that were not completed.
@@ -230,7 +356,7 @@ Read docs/runbook.md. Explain and show the exact commands to start the completed
 Use the actual generated ports/commands from the runbook; they are not assumed
 by the template. If needed, ask the Master to run local commands after review.
 
-### 11. Optional GitHub and AWS deployment (separate approval)
+### 9. Optional GitHub and AWS deployment (separate approval)
 
 Only when local checks are green and you want deployment:
 
@@ -242,11 +368,54 @@ Review current AWS pricing and permissions yourself. Approve a particular
 deployment plan, target/account/region and cost before asking the agent to
 execute. The framework does not preconfigure an AWS account or deploy.
 
-### 12. Resume another day / interruption
+### 10. Resume another day or recover from interruption
+
+The checkpoint persists locally even if you close VS Code, reset the chat or
+reach a Copilot usage limit. Open the same repository and select Master Agent.
+Specify your desired mode in the new conversation.
+
+Resume in MANUAL mode:
 
 ```text
-Use .github/skills/resume-development/SKILL.md. Read the approved documents, checkpoint and current git diff. Summarize completed, failed, ready and interrupted tasks. If an old task was interrupted, report the partial changes and ask before recording failure/retrying. Do not reset the state, change the plan or claim tests passed. After the summary, execute at most one ready task if no approval or recovery is needed.
+Execution Mode: MANUAL
+
+Use .github/skills/resume-development/SKILL.md. Restore the approved project
+context, inspect git status and git diff, and summarize completed, failed, ready
+and running tasks. If a task was interrupted, report its partial changes and
+request confirmation before recording failure and retrying. Otherwise execute
+only the next ready task and stop. Preserve checkpoint history.
 ```
+
+Resume in AUTO mode:
+
+```text
+Execution Mode: AUTO
+
+Use .github/skills/resume-development/SKILL.md. Restore the approved project
+context, verify the plan and document hashes, inspect git status and git diff,
+and summarize development progress. If a task was interrupted, report its partial
+changes and request confirmation before recording failure and retrying. Then
+continue automatically through all remaining approved ready tasks until complete
+or blocked. Preserve completed tasks, retry counts and checkpoint history.
+```
+
+Do not repeat completed tasks just because the mode or session changed.
+If the checkpoint is missing, a document hash has changed or retry attempts
+are exhausted, stop and follow the recovery process under CLI reference.
+
+For a local progress-only check:
+
+    python scripts/workflow.py status
+
+Optional reusable prompt invocation (only in a compatible Local harness):
+
+    /orchestrate-development MANUAL
+    /orchestrate-development MANUAL T-005
+    /orchestrate-development AUTO
+    /resume-development AUTO
+
+In the Copilot harness use the natural-language prompts or discovered skills
+instead. The MANUAL and AUTO modes do not require separate prompt files.
 
 ## Approved plan format
 
@@ -272,9 +441,7 @@ and must depend transitively on every other task.
       "scope": ["backend/**"],
       "depends_on": [],
       "acceptance": ["The approved API contract and tests are satisfied"],
-      "checks": [
-        {"cwd": "backend", "args": ["./mvnw", "verify"]}
-      ]
+      "checks": [{ "cwd": "backend", "args": ["./mvnw", "verify"] }]
     },
     {
       "id": "T-002",
@@ -285,9 +452,7 @@ and must depend transitively on every other task.
       "scope": ["backend/src/test/**", "docs/verification.md"],
       "depends_on": ["T-001"],
       "acceptance": ["All approved checks pass and traceability is verified"],
-      "checks": [
-        {"cwd": "backend", "args": ["./mvnw", "verify"]}
-      ]
+      "checks": [{ "cwd": "backend", "args": ["./mvnw", "verify"] }]
     }
   ]
 }
@@ -305,14 +470,14 @@ Do not configure destructive, secret-bearing or cloud commands as checks.
 
 From the repository root:
 
-| Command | Purpose |
-|---|---|
-| python scripts/workflow.py validate | Validate IDs, owners, dependencies, checks and final task |
-| python scripts/workflow.py approve | Human creates checkpoint and hashes approved files |
-| python scripts/workflow.py status | Show ready, running, completed, failed and exhausted tasks |
-| python scripts/workflow.py start T-001 | Require dependencies; record attempt |
+| Command                                                                                   | Purpose                                                            |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| python scripts/workflow.py validate                                                       | Validate IDs, owners, dependencies, checks and final task          |
+| python scripts/workflow.py approve                                                        | Human creates checkpoint and hashes approved files                 |
+| python scripts/workflow.py status                                                         | Show ready, running, completed, failed and exhausted tasks         |
+| python scripts/workflow.py start T-001                                                    | Require dependencies; record attempt                               |
 | python scripts/workflow.py complete T-001 --evidence "Reviewed diff; acceptance verified" | Run every task check; store results, mark complete only on success |
-| python scripts/workflow.py fail T-001 --reason "Actual blocker" | Record interrupted or failed attempt without pretending it passed |
+| python scripts/workflow.py fail T-001 --reason "Actual blocker"                           | Record interrupted or failed attempt without pretending it passed  |
 
 The maximum is three attempts total (initial + two retries). A nonzero
 check or missing tool fails, and dependents remain blocked. The evidence
@@ -347,7 +512,9 @@ Stop implementation. Review the current checkpoint and approved plan, explain wh
 - Agent skills: https://code.visualstudio.com/docs/agents/reference/agent-skills-reference
 - Legacy prompt files: https://code.visualstudio.com/docs/agent-customization/prompt-files
 
-The framework script is unit-tested; the native Copilot behavior and actual
-application must be verified in your VS Code/Copilot installation. The
-template's app source, product requirements, exact stack versions,
+The existing framework script was unit-tested; the dual-mode agent behavior
+and actual application must still be verified in your VS Code/Copilot
+installation. The modes are implemented in the Master Agent and skills;
+workflow.py does not independently invoke agents or execute the whole plan.
+The template's app source, product requirements, exact stack versions,
 application CI and deployment assets are intentionally not pre-generated.
